@@ -9121,8 +9121,32 @@ def main() -> int:
     copy_overlay(patches_dir / "overlay", p3ds_dir)
     patch_azahar_dyncom(p3ds_dir)
     patch_panda3ds(p3ds_dir)
+    patch_cpu_scanout(p3ds_dir)
     print("Successfully applied Emscripten & ARM11 DynCom patches to", p3ds_dir)
     return 0
+
+
+def patch_cpu_scanout(p3ds_dir: Path) -> None:
+    header = p3ds_dir / "include/renderer_gl/renderer_gl.hpp"
+    source = p3ds_dir / "src/core/renderer_gl/renderer_gl.cpp"
+    replace_once(header, "OpenGL::Texture screenTexture;", """OpenGL::Texture screenTexture;
+	// LCD scanout textures are not PICA render targets or tiled PICA textures.
+	GLuint cpuScanoutTextures[2] = {};
+	std::array<std::vector<u16>, 2> cpuScanoutPixels;
+	bool bindCpuScanout(unsigned screen, u32 address, u32 config, u32 stride);""")
+    replace_once(header, "#include <span>", "#include <span>\n#include <vector>")
+    replace_once(source, "void RendererGL::display() {",
+                 '#include "cpu_scanout.inc"\n\nvoid RendererGL::display() {')
+    for screen, name in enumerate(("top", "bottom")):
+        # Preserve the existing display shader, viewport and screen layout.
+        old = f"if ({name}Screen) {{\n\t\tbindTextureUnit(0, {name}Screen->get().texture.handle());"
+        new = f"""if ({name}Screen || bindCpuScanout({screen}, {name}ScreenAddr, externalRegs[Framebuffer{screen}Config], externalRegs[Framebuffer{screen}Stride])) {{
+		if ({name}Screen) bindTextureUnit(0, {name}Screen->get().texture.handle());"""
+        replace_once(source, old, new)
+    replace_once(source, "void RendererGL::deinitGraphicsContext() {", """void RendererGL::deinitGraphicsContext() {
+	glDeleteTextures(2, cpuScanoutTextures);
+	for (auto& texture : cpuScanoutTextures) texture = 0;
+	for (auto& pixels : cpuScanoutPixels) pixels.clear();""")
 
 
 if __name__ == "__main__":
