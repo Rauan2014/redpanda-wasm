@@ -284,6 +284,9 @@
 
           <!-- Controles Direitos: A B X Y -->
           <div class="side-controls side-right">
+            <div id="c-stick" class="circle-pad-well" role="group" aria-label="C-Stick" title="C-Stick · ↑ ↓ ← →">
+              <span class="circle-pad-thumb">C</span>
+            </div>
             <div class="abxy-cluster" role="group" data-i18n-aria-label="controls.abxyGroupAria" aria-label="Botões de ação A B X Y">
               <button type="button" class="face-btn face-x" data-action="x" data-key="o" data-i18n-aria-label="controls.btnXAria" aria-label="Botão X">X</button>
               <button type="button" class="face-btn face-y" data-action="y" data-key="i" data-i18n-aria-label="controls.btnYAria" aria-label="Botão Y">Y</button>
@@ -617,8 +620,13 @@
                 <td data-i18n="controlsDialog.rowCirclePadGp">Analógico Esq. ou Movimento do Mouse</td>
               </tr>
               <tr>
+                <th scope="row">C-Stick</th>
+                <td><code>↑ ↓ ← →</code></td>
+                <td data-i18n="controlsDialog.rowCStick">Analógico direito ou arraste C</td>
+              </tr>
+              <tr>
                 <th scope="row" data-i18n="controlsDialog.rowDpad">D-Pad (Cruzeta)</th>
-                <td data-i18n-html="controlsDialog.rowDpadKeysHtml"><code>Setas ↑ ↓ ← →</code></td>
+                <td data-i18n-html="controlsDialog.rowDpadKeysHtml"><code>Shift esquerdo + ↑ ↓ ← →</code></td>
                 <td data-i18n="controlsDialog.rowDpadGp">D-Pad do Controle</td>
               </tr>
               <tr>

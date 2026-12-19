@@ -77,6 +77,7 @@ export function createInputController({
   consoleEl,
   circlePadWell,
   circlePadThumb,
+  cStick,
   bottomEmuCanvas,
   controlElements,
   isModalOpen,
@@ -110,6 +111,8 @@ export function createInputController({
   let padDragX = 0;
   let padDragY = 0;
   let padDragNavLatch = '';
+  let cPointer = null;
+  let cDrag = [0, 0];
 
   let mouseVelX = 0;
   let mouseVelY = 0;
@@ -192,6 +195,8 @@ export function createInputController({
   }
 
   function clearAllLatched() {
+    cPointer = null;
+    cDrag = [0, 0];
     pressedCodes.clear();
     activeButtonPointers.clear();
     dpadPointerIds.clear();
@@ -410,7 +415,38 @@ export function createInputController({
   // --------------------------------------------------------------------------
   // Mouse Movement Directional ("Direcional move com o mouse mexendo")
   // --------------------------------------------------------------------------
+  // Keep separate pointer ownership so both thumbs can steer at once.
+  if (cStick) {
+    const steer = (e) => {
+      if (e.pointerId !== cPointer) return;
+      const box = cStick.getBoundingClientRect();
+      const radius = box.width / 2;
+      cDrag = normalizeRadial((e.clientX - box.left - radius) / radius,
+        (e.clientY - box.top - radius) / radius, 0.12);
+    };
+    const release = (e) => {
+      if (e.pointerId !== cPointer) return;
+      cPointer = null;
+      cDrag = [0, 0];
+    };
+    cStick.addEventListener('pointerdown', (e) => {
+      if (cPointer !== null || e.button !== 0) return;
+      e.preventDefault();
+      cStick.setPointerCapture(e.pointerId);
+      cPointer = e.pointerId;
+      mouseVelX = mouseVelY = mouseTargetX = mouseTargetY = 0;
+      lastClientX = lastClientY = null;
+      steer(e);
+    });
+    cStick.addEventListener('pointermove', steer);
+    cStick.addEventListener('contextmenu', (e) => e.preventDefault());
+    for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      cStick.addEventListener(event, release);
+    }
+  }
+
   function handleMouseMotion(e) {
+    if (e.pointerId === cPointer || cStick?.contains(e.target)) return;
     if (e.pointerType === 'touch') return;
     if (isModalOpen() || mouseMode === 'off' || padDragActive) return;
 
@@ -530,6 +566,9 @@ export function createInputController({
 
     const mappedBtn = KEYBOARD_BUTTON_MAP[e.code];
     const isAnalogKey = e.code in KEYBOARD_ANALOG_VECTORS;
+    // SDL also listens for arrows as movement. Only send the merged HID
+    // state so turning the camera cannot steer the Circle Pad.
+    if (e.code.startsWith('Arrow')) e.stopImmediatePropagation();
 
     if (!emulator.isRunning) {
       if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
@@ -558,14 +597,15 @@ export function createInputController({
       }
     }
 
-    if (mappedBtn || isAnalogKey) {
+    if (mappedBtn || isAnalogKey || e.code === 'ShiftLeft') {
       pressedCodes.add(e.code);
     }
-  });
+  }, true);
 
   window.addEventListener('keyup', (e) => {
+    if (e.code.startsWith('Arrow')) e.stopImmediatePropagation();
     pressedCodes.delete(e.code);
-  });
+  }, true);
 
   window.addEventListener('blur', clearAllLatched);
 
@@ -682,6 +722,11 @@ export function createInputController({
   // Frame Synchronization & Visual Feedback Loop
   // --------------------------------------------------------------------------
   function syncOutputs(buttonMask, circleX, circleY, circleActive, cX, cY, cActive) {
+    if (cStick && (cX !== prevWasmCX || cY !== prevWasmCY || cActive !== prevWasmCActive)) {
+      cStick.style.setProperty('--pad-x', `${cX * 10}px`);
+      cStick.style.setProperty('--pad-y', `${cY * 10}px`);
+      cStick.classList.toggle('is-active', cActive);
+    }
     // 1. Update Circle Pad visual thumb via CSS custom properties (dirty-checked)
     const padXStr = `${(circleX * 10).toFixed(2)}px`;
     const padYStr = `${(circleY * 10).toFixed(2)}px`;
@@ -774,7 +819,9 @@ export function createInputController({
     let keyMask = 0;
     let keyAxisX = 0;
     let keyAxisY = 0;
+    const cameraKeys = emulator.isRunning && !pressedCodes.has('ShiftLeft');
     for (const code of pressedCodes) {
+      if (cameraKeys && code.startsWith('Arrow')) continue;
       const mapped = KEYBOARD_BUTTON_MAP[code];
       if (mapped) keyMask |= mapped.mask;
       const vec = KEYBOARD_ANALOG_VECTORS[code];
@@ -823,8 +870,16 @@ export function createInputController({
       totalMask |= vectorToDpadMask(circleX, circleY, 0.42);
     }
 
-    const cActive = Math.hypot(gp.cX, gp.cY) > 0.05;
-    syncOutputs(totalMask, circleX, circleY, circleActive, gp.cX, gp.cY, cActive);
+    let { cX, cY } = gp;
+    if (cPointer !== null) {
+      [cX, cY] = cDrag;
+    } else if (cameraKeys && Math.hypot(cX, cY) <= 0.05) {
+      [cX, cY] = normalizeRadial(
+        Number(pressedCodes.has('ArrowRight')) - Number(pressedCodes.has('ArrowLeft')),
+        Number(pressedCodes.has('ArrowDown')) - Number(pressedCodes.has('ArrowUp')),
+      );
+    }
+    syncOutputs(totalMask, circleX, circleY, circleActive, cX, cY, Math.hypot(cX, cY) > 0.05);
 
     rafId = requestAnimationFrame(tick);
   }

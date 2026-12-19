@@ -609,6 +609,25 @@ video {
   pointer-events: none;
 }
 
+#c-stick {
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+}
+
+#c-stick .circle-pad-thumb {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  font: bold 13px system-ui;
+  color: #14263c;
+}
+
+#c-stick.is-active .circle-pad-thumb {
+  background: #67e8f9;
+}
+
 /* D-Pad */
 .dpad {
   display: grid;

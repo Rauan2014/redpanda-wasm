@@ -25,7 +25,9 @@ npm run serve    # Test dist/ locally with COOP/COEP headers
 
 ## Emulator Controls
 
-- **Arrow Keys / WASD**: D-Pad / Circle Pad
+- **WASD**: Circle Pad
+- **Arrow keys**: C-Stick in game (or drag C); navigate on HOME
+- **Left Shift + arrows**: D-Pad
 - **`L` / `K` / `O` / `I`**: `A` / `B` / `X` / `Y` buttons
 - **`Enter` / `Backspace`**: `START` / `SELECT`
 - **Mouse / Touch on Bottom Screen**: 3DS Touchscreen

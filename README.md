@@ -25,7 +25,9 @@ npm run serve    # Testa dist/ localmente com headers COOP/COEP
 
 ## Controles do Emulador
 
-- **Setas / WASD**: D-Pad / Circle Pad
+- **WASD**: Circle Pad
+- **Setas**: C-Stick no jogo (ou arraste C); navegação no HOME
+- **Shift esquerdo + setas**: D-Pad
 - **`L` / `K` / `O` / `I`**: Botões `A` / `B` / `X` / `Y`
 - **`Enter` / `Backspace`**: `START` / `SELECT`
 - **Mouse / Toque na Tela Inferior**: Touchscreen do 3DS
