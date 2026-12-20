@@ -6153,6 +6153,7 @@ def patch_panda3ds(p3ds_dir: Path) -> None:
         "\t\t}\n"
         "\t}\n"
         "#ifdef __EMSCRIPTEN__\n"
+        "\tglFlush(); // Submit scanout without waiting for the browser to composite.\n"
         "\tHelpers::g_pandaPerf.dispMs += emscripten_get_now() - dispStartMs;\n"
         "#endif\n"
         "}",
@@ -6184,6 +6185,11 @@ def patch_panda3ds(p3ds_dir: Path) -> None:
         "\tHelpers::g_pandaPerf.memFillMisses++;\n"
         "#endif\n"
         "\tlog(\"[RendererGL::ClearBuffer] No buffer found!\\n\");",
+    )
+    replace_once(
+        renderer_gl,
+        "\t\tGL_LINEAR\n\t);\n}\n\nvoid RendererGL::textureCopy",
+        "\t\tGL_LINEAR\n\t);\n#ifdef __EMSCRIPTEN__\n\t// Start the transfer while the CPU continues to the next VBlank.\n\tglFlush();\n#endif\n}\n\nvoid RendererGL::textureCopy",
     )
     replace_once(
         renderer_gl,
@@ -7363,7 +7369,10 @@ def patch_panda3ds(p3ds_dir: Path) -> None:
         "\tauto mainFunc = findFunction(mainFunctionRange);\n\n"
         "\tdecompiledShader += mainFunc->getCallStatement() + \";\\n}\\n\";",
         "\tdecompiledShader += \"void pica_shader_main() {\\n\";\n"
-        "\tdecompiledShader += \"\\tfor (int i = 0; i < 16; i++) { temp[i] = vec4(0.0); out_regs[i] = vec4(0.0); }\\n\";\n"
+        "\t// Constant indices let WebGL drivers eliminate unused PICA registers.\n"
+        "\tfor (int i = 0; i < 16; ++i) {\n"
+        "\t\tdecompiledShader += fmt::format(\"temp[{}] = vec4(0.0); out_regs[{}] = vec4(0.0);\\n\", i, i);\n"
+        "\t}\n"
         "\tAddressRange mainFunctionRange(entrypoint, PICAShader::maxInstructionCount);\n"
         "\tauto mainFunc = findFunction(mainFunctionRange);\n\n"
         "\tdecompiledShader += mainFunc->getCallStatement() + \";\\n}\\n\";",
@@ -8851,7 +8860,12 @@ def patch_panda3ds(p3ds_dir: Path) -> None:
         "\t\treturn;\n"
         "\t}\n"
         "\tmainLoopRegistered = true;\n"
-        "\temscripten_set_main_loop_arg([](void* userdata) { static_cast<FrontendSDL*>(userdata)->runSingleFrame(); }, this, 0, false);\n"
+        "\t// Schedule the next guest frame independently of compositor deadlines.\n"
+        "\tconst int fps = EM_ASM_INT({ return new URLSearchParams(location.search).get('pace') === 'raf' ? 0 : 60; });\n"
+        "\temscripten_set_main_loop_arg([](void* userdata) {\n"
+        "\t\tif (EM_ASM_INT({ return document.hidden ? 1 : 0; })) return;\n"
+        "\t\tstatic_cast<FrontendSDL*>(userdata)->runSingleFrame();\n"
+        "\t}, this, fps, false);\n"
         "#else\n"
         "\twhile (programRunning) {\n"
         "\t\trunSingleFrame();\n"
@@ -8968,10 +8982,17 @@ def patch_panda3ds(p3ds_dir: Path) -> None:
         "\t\t\t\tif (!keyboardAnalogY) hid.setCirclepadY(0);\n"
         "\t\t\t\tg_prevWebCirclePadActive = 0;\n"
         "\t\t\t}\n"
-        "\t\t\tif (g_webCStickActive.load(std::memory_order_relaxed)) {\n"
-        "\t\t\t\thid.setCStickX(static_cast<s16>(g_webCStickX.load(std::memory_order_relaxed)));\n"
-        "\t\t\t\thid.setCStickY(static_cast<s16>(g_webCStickY.load(std::memory_order_relaxed)));\n"
-        "\t\t\t}\n"
+        "\t\t\t// libctru homebrew reads directional C-stick bits via hidKeysHeld.\n"
+        "\t\t\t// Panda's IR Circle Pad Pro path alone doesn't expose them to HID.\n"
+        "\t\t\tconst bool cActive = g_webCStickActive.load(std::memory_order_relaxed);\n"
+        "\t\t\tconst s32 cx = cActive ? g_webCStickX.load(std::memory_order_relaxed) : 0;\n"
+        "\t\t\tconst s32 cy = cActive ? g_webCStickY.load(std::memory_order_relaxed) : 0;\n"
+        "\t\t\thid.setKey(1u << 24, cx > 410);\n"
+        "\t\t\thid.setKey(1u << 25, cx < -410);\n"
+        "\t\t\thid.setKey(1u << 26, cy > 410);\n"
+        "\t\t\thid.setKey(1u << 27, cy < -410);\n"
+        "\t\t\thid.setCStickX(static_cast<s16>(2048 + cx));\n"
+        "\t\t\thid.setCStickY(static_cast<s16>(2048 + cy));\n"
         "#endif\n\n"
         "\t\t\thid.updateInputs(emu.getTicks());",
     )
@@ -9121,8 +9142,67 @@ def main() -> int:
     copy_overlay(patches_dir / "overlay", p3ds_dir)
     patch_azahar_dyncom(p3ds_dir)
     patch_panda3ds(p3ds_dir)
+    patch_cpu_scanout(p3ds_dir)
+    patch_texture_revalidation(p3ds_dir)
     print("Successfully applied Emscripten & ARM11 DynCom patches to", p3ds_dir)
     return 0
+
+
+def patch_texture_revalidation(p3ds_dir: Path) -> None:
+    # A broad GSP flush covers static atlases as well as dynamic vertex data.
+    # Defer validation until the texture is sampled, after any pending writes.
+    headers = p3ds_dir / "include/renderer_gl"
+    source = p3ds_dir / "src/core/renderer_gl/renderer_gl.cpp"
+    replace_once(headers / "textures.hpp", "Hash hash = Hash(0);", """Hash hash = Hash(0);
+	Hash uploadedHash = 0;
+	bool needsValidation = false;""")
+    replace_once(headers / "surface_cache.hpp", """if (e.valid && u64(e.range.lower()) < end && u64(e.range.upper()) > start) {
+				unindexSurface(e);""", """if (e.valid && u64(e.range.lower()) < end && u64(e.range.upper()) > start) {
+				if constexpr (std::is_same_v<SurfaceType, Texture>) {
+					e.needsValidation = true;
+					removed = true; // invalidate the renderer's last-slot shortcut
+					continue;
+				}
+				unindexSurface(e);""")
+    replace_once(source, "newTex.decodeTexture(textureData);", """newTex.uploadedHash = PICAHash::computeHash(reinterpret_cast<const char*>(startPointer), sizeInBytes);
+		newTex.decodeTexture(textureData);""")
+    replace_once(source, "if ((cached.config & 0x7706u)", """if (cached.needsValidation) {
+			const u32 bytes = cached.sizeInBytes();
+			const u8* data = gpu.getPointerPhys<u8>(cached.location, bytes);
+			if (!data) return blankTexture;
+			const auto hash = PICAHash::computeHash(reinterpret_cast<const char*>(data), bytes);
+			if (hash != cached.uploadedHash) {
+				cached.decodeTexture(std::span{data, bytes});
+				cached.uploadedHash = hash;
+				invalidateTextureBindings();
+				Helpers::g_pandaPerf.texMisses++;
+			}
+			cached.needsValidation = false;
+		}
+		if ((cached.config & 0x7706u)""")
+
+
+def patch_cpu_scanout(p3ds_dir: Path) -> None:
+    header = p3ds_dir / "include/renderer_gl/renderer_gl.hpp"
+    source = p3ds_dir / "src/core/renderer_gl/renderer_gl.cpp"
+    replace_once(header, "OpenGL::Texture screenTexture;", """OpenGL::Texture screenTexture;
+	// LCD scanout textures are not PICA render targets or tiled PICA textures.
+	GLuint cpuScanoutTextures[2] = {};
+	std::array<std::vector<u16>, 2> cpuScanoutPixels;
+	bool bindCpuScanout(unsigned screen, u32 address, u32 config, u32 stride);""")
+    replace_once(header, "#include <span>", "#include <span>\n#include <vector>")
+    replace_once(source, "void RendererGL::display() {",
+                 '#include "cpu_scanout.inc"\n\nvoid RendererGL::display() {')
+    for screen, name in enumerate(("top", "bottom")):
+        # Preserve the existing display shader, viewport and screen layout.
+        old = f"if ({name}Screen) {{\n\t\tbindTextureUnit(0, {name}Screen->get().texture.handle());"
+        new = f"""if ({name}Screen || bindCpuScanout({screen}, {name}ScreenAddr, externalRegs[Framebuffer{screen}Config], externalRegs[Framebuffer{screen}Stride])) {{
+		if ({name}Screen) bindTextureUnit(0, {name}Screen->get().texture.handle());"""
+        replace_once(source, old, new)
+    replace_once(source, "void RendererGL::deinitGraphicsContext() {", """void RendererGL::deinitGraphicsContext() {
+	glDeleteTextures(2, cpuScanoutTextures);
+	for (auto& texture : cpuScanoutTextures) texture = 0;
+	for (auto& pixels : cpuScanoutPixels) pixels.clear();""")
 
 
 if __name__ == "__main__":

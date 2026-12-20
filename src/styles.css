@@ -114,7 +114,9 @@ video {
   display: flex;
   flex-direction: column;
   align-items: center;
-  filter: drop-shadow(0 24px 48px rgba(0, 0, 0, 0.58));
+  /* Shadow the shell once, not the combined pixels of both live canvases. */
+  border-radius: 20px;
+  box-shadow: 0 24px 96px rgba(0, 0, 0, 0.58);
 }
 
 .n3ds-top-lid {
@@ -607,6 +609,25 @@ video {
   transform: translate3d(var(--pad-x, 0px), var(--pad-y, 0px), 0);
   will-change: transform;
   pointer-events: none;
+}
+
+#c-stick {
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+}
+
+#c-stick .circle-pad-thumb {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  font: bold 13px system-ui;
+  color: #14263c;
+}
+
+#c-stick.is-active .circle-pad-thumb {
+  background: #67e8f9;
 }
 
 /* D-Pad */
@@ -1715,7 +1736,7 @@ video {
   height: 100%;
   justify-content: center;
   gap: 6px;
-  filter: none;
+  box-shadow: none;
 }
 
 .n3ds-console.is-fullscreen .n3ds-top-lid,

@@ -886,6 +886,7 @@ const inputController = createInputController({
   consoleEl: consoleShellEl,
   circlePadWell: circlePadWellEl,
   circlePadThumb: circlePadThumbEl,
+  cStick: document.getElementById('c-stick'),
   bottomEmuCanvas,
   controlElements: {
     up: { mask: HID_KEYS.Up, element: document.querySelector('.dpad-up') },

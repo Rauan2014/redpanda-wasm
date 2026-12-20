@@ -25,8 +25,32 @@ npm run serve    # Test dist/ locally with COOP/COEP headers
 
 ## Emulator Controls
 
-- **Arrow Keys / WASD**: D-Pad / Circle Pad
+- **WASD**: Circle Pad
+- **Arrow keys**: C-Stick in game (or drag C); navigate on HOME
+- **Left Shift + arrows**: D-Pad
 - **`L` / `K` / `O` / `I`**: `A` / `B` / `X` / `Y` buttons
 - **`Enter` / `Backspace`**: `START` / `SELECT`
 - **Mouse / Touch on Bottom Screen**: 3DS Touchscreen
 - **`.3ds` / `.cci` / `.cxi` ROMs**: Use **decrypted** ROMs (or `.3dsx` homebrew).
+
+## Rendering and profiling
+
+WebGL2 vertex acceleration is on by default. Use `?accel=0` to compare
+against the PICA vertex interpreter. The browser console prints `[Perf]`
+samples every two seconds. Compare the same camera and guest clock:
+`cpu` includes GPU command handling, and `mir` measures the post-swap
+canvas hook, not the entire cost of displaying either screen.
+
+For linear RGB565 lower screens (including libctru's console), the core
+passes LCD pixels directly to the touchscreen canvas during display. This
+avoids waiting for the top-screen GPU work to finish. PICA-rendered lower
+screens use the original WebGL mirror. After a guest cache flush, sampled
+textures are rechecked against their uploaded contents before decoding
+and uploading them again.
+
+The WebAssembly main loop targets 60 guest frames per second with an
+Emscripten timer so slow frames can start without waiting for the next
+browser refresh. Hidden documents skip guest execution. Use `?pace=raf`
+to compare with the original requestAnimationFrame scheduling. WebGL
+submits queued work at display transfer and scanout without blocking on
+GPU completion.

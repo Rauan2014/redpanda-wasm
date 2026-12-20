@@ -187,16 +187,14 @@ export class Panda3DSEmulator {
         this.unlockAudio();
       }
       this.#startMirrorHook();
-      this.#module._emscripten_resume_main_loop?.();
-      this.#module.resumeMainLoop?.();
+      (this.#module?.resumeMainLoop ?? this.#module?._emscripten_resume_main_loop)?.();
       this.#onStatus?.(t('emu.resuming', { name: safeFileName }));
       return { ok: true };
     }
 
     // Switch ROM inside the active WebAssembly instance without leaking SharedArrayBuffer memory
     if (this.#module?.FS && this.#module?.callMain) {
-      this.#module._emscripten_pause_main_loop?.();
-      this.#module.pauseMainLoop?.();
+      (this.#module?.pauseMainLoop ?? this.#module?._emscripten_pause_main_loop)?.();
       this.#stopMirrorHook();
       await this.syncSavesToIndexedDb();
       this.#bootRomInModule(this.#module, romPath, romBytes);
@@ -483,6 +481,35 @@ export class Panda3DSEmulator {
     this.#fpsFrames = 0;
     this.#fpsWindowStart = performance.now();
 
+    // libctru consoles use a linear RGB565 LCD. Read this directly instead
+    // of waiting for all top-screen WebGL draws to finish in drawImage.
+    // Other formats and PICA-rendered menus still use the canvas mirror.
+    let directBottom = false;
+    let image;
+    window.__pandaBottom565 = (heap, address, stride) => {
+      if (!this.#running || !this.#mirrorBottom || !this.#bottomCtx) return false;
+      image ??= this.#bottomCtx.createImageData(320, 240);
+      const rgba = image.data;
+      // Columns are stored bottom-to-top, with optional padding.
+      for (let x = 0; x < 320; x++) {
+        let src = address + x * stride;
+        for (let dst = (239 * 320 + x) * 4; dst >= 0; dst -= 320 * 4) {
+          const pixel = heap[src] | (heap[src + 1] << 8);
+          src += 2;
+          const r = pixel >> 11;
+          const g = (pixel >> 5) & 63;
+          const b = pixel & 31;
+          rgba[dst] = (r << 3) | (r >> 2);
+          rgba[dst + 1] = (g << 2) | (g >> 4);
+          rgba[dst + 2] = (b << 3) | (b >> 2);
+          rgba[dst + 3] = 255;
+        }
+      }
+      this.#bottomCtx.putImageData(image, 0, 0);
+      directBottom = true;
+      return true;
+    };
+
     window.__pandaOnFrame = () => {
       if (!this.#running) return;
 
@@ -494,12 +521,13 @@ export class Panda3DSEmulator {
         this.#topCtx.drawImage(this.#emuCanvas, 0, 0, srcW, halfH, 0, 0, 400, 240);
       }
 
-      if (this.#mirrorBottom && this.#bottomCtx) {
+      if (!directBottom && this.#mirrorBottom && this.#bottomCtx) {
         const bottomSrcX = srcW >= 400 ? Math.floor((srcW - 320) / 2) : 0;
         const bottomSrcW = srcW >= 400 ? 320 : srcW;
         this.#bottomCtx.drawImage(this.#emuCanvas, bottomSrcX, halfH, bottomSrcW, halfH, 0, 0, 320, 240);
       }
 
+      directBottom = false;
       this.#fpsFrames += 1;
       const now = performance.now();
       const elapsed = now - this.#fpsWindowStart;
@@ -513,6 +541,7 @@ export class Panda3DSEmulator {
   }
 
   #stopMirrorHook() {
+    window.__pandaBottom565 = null;
     if (window.__pandaOnFrame) {
       window.__pandaOnFrame = null;
     }
@@ -538,8 +567,7 @@ export class Panda3DSEmulator {
         }
       }
     }
-    this.#module?._emscripten_pause_main_loop?.();
-    this.#module?.pauseMainLoop?.();
+    (this.#module?.pauseMainLoop ?? this.#module?._emscripten_pause_main_loop)?.();
     this.#stopMirrorHook();
     void this.syncSavesToIndexedDb();
   }
