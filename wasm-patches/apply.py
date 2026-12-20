@@ -9129,8 +9129,43 @@ def main() -> int:
     patch_azahar_dyncom(p3ds_dir)
     patch_panda3ds(p3ds_dir)
     patch_cpu_scanout(p3ds_dir)
+    patch_texture_revalidation(p3ds_dir)
     print("Successfully applied Emscripten & ARM11 DynCom patches to", p3ds_dir)
     return 0
+
+
+def patch_texture_revalidation(p3ds_dir: Path) -> None:
+    # A broad GSP flush covers static atlases as well as dynamic vertex data.
+    # Defer validation until the texture is sampled, after any pending writes.
+    headers = p3ds_dir / "include/renderer_gl"
+    source = p3ds_dir / "src/core/renderer_gl/renderer_gl.cpp"
+    replace_once(headers / "textures.hpp", "Hash hash = Hash(0);", """Hash hash = Hash(0);
+	Hash uploadedHash = 0;
+	bool needsValidation = false;""")
+    replace_once(headers / "surface_cache.hpp", """if (e.valid && u64(e.range.lower()) < end && u64(e.range.upper()) > start) {
+				unindexSurface(e);""", """if (e.valid && u64(e.range.lower()) < end && u64(e.range.upper()) > start) {
+				if constexpr (std::is_same_v<SurfaceType, Texture>) {
+					e.needsValidation = true;
+					removed = true; // invalidate the renderer's last-slot shortcut
+					continue;
+				}
+				unindexSurface(e);""")
+    replace_once(source, "newTex.decodeTexture(textureData);", """newTex.uploadedHash = PICAHash::computeHash(reinterpret_cast<const char*>(startPointer), sizeInBytes);
+		newTex.decodeTexture(textureData);""")
+    replace_once(source, "if ((cached.config & 0x7706u)", """if (cached.needsValidation) {
+			const u32 bytes = cached.sizeInBytes();
+			const u8* data = gpu.getPointerPhys<u8>(cached.location, bytes);
+			if (!data) return blankTexture;
+			const auto hash = PICAHash::computeHash(reinterpret_cast<const char*>(data), bytes);
+			if (hash != cached.uploadedHash) {
+				cached.decodeTexture(std::span{data, bytes});
+				cached.uploadedHash = hash;
+				invalidateTextureBindings();
+				Helpers::g_pandaPerf.texMisses++;
+			}
+			cached.needsValidation = false;
+		}
+		if ((cached.config & 0x7706u)""")
 
 
 def patch_cpu_scanout(p3ds_dir: Path) -> None:

@@ -11,6 +11,12 @@ bool RendererGL::bindCpuScanout(unsigned screen, u32 address, u32 config, u32 st
 	const u8* source = gpu.getPointerPhys<u8>(address, static_cast<u32>(bytes));
 	if (!source) return false;
 
+	// For linear lower LCDs the browser can present the CPU pixels directly.
+	// Avoid a WebGL upload followed by a synchronous canvas readback.
+	if (screen == 1 && EM_ASM_INT({
+		return window.__pandaBottom565 && window.__pandaBottom565(HEAPU8, $0, $1) ? 1 : 0;
+	}, source, stride)) return false;
+
 	auto& texture = cpuScanoutTextures[screen];
 	auto& pixels = cpuScanoutPixels[screen];
 	bool changed = !texture;
