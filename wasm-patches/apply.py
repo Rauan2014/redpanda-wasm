@@ -6153,6 +6153,7 @@ def patch_panda3ds(p3ds_dir: Path) -> None:
         "\t\t}\n"
         "\t}\n"
         "#ifdef __EMSCRIPTEN__\n"
+        "\tglFlush(); // Submit scanout without waiting for the browser to composite.\n"
         "\tHelpers::g_pandaPerf.dispMs += emscripten_get_now() - dispStartMs;\n"
         "#endif\n"
         "}",
@@ -6184,6 +6185,11 @@ def patch_panda3ds(p3ds_dir: Path) -> None:
         "\tHelpers::g_pandaPerf.memFillMisses++;\n"
         "#endif\n"
         "\tlog(\"[RendererGL::ClearBuffer] No buffer found!\\n\");",
+    )
+    replace_once(
+        renderer_gl,
+        "\t\tGL_LINEAR\n\t);\n}\n\nvoid RendererGL::textureCopy",
+        "\t\tGL_LINEAR\n\t);\n#ifdef __EMSCRIPTEN__\n\t// Start the transfer while the CPU continues to the next VBlank.\n\tglFlush();\n#endif\n}\n\nvoid RendererGL::textureCopy",
     )
     replace_once(
         renderer_gl,
@@ -7363,7 +7369,10 @@ def patch_panda3ds(p3ds_dir: Path) -> None:
         "\tauto mainFunc = findFunction(mainFunctionRange);\n\n"
         "\tdecompiledShader += mainFunc->getCallStatement() + \";\\n}\\n\";",
         "\tdecompiledShader += \"void pica_shader_main() {\\n\";\n"
-        "\tdecompiledShader += \"\\tfor (int i = 0; i < 16; i++) { temp[i] = vec4(0.0); out_regs[i] = vec4(0.0); }\\n\";\n"
+        "\t// Constant indices let WebGL drivers eliminate unused PICA registers.\n"
+        "\tfor (int i = 0; i < 16; ++i) {\n"
+        "\t\tdecompiledShader += fmt::format(\"temp[{}] = vec4(0.0); out_regs[{}] = vec4(0.0);\\n\", i, i);\n"
+        "\t}\n"
         "\tAddressRange mainFunctionRange(entrypoint, PICAShader::maxInstructionCount);\n"
         "\tauto mainFunc = findFunction(mainFunctionRange);\n\n"
         "\tdecompiledShader += mainFunc->getCallStatement() + \";\\n}\\n\";",
@@ -8851,7 +8860,12 @@ def patch_panda3ds(p3ds_dir: Path) -> None:
         "\t\treturn;\n"
         "\t}\n"
         "\tmainLoopRegistered = true;\n"
-        "\temscripten_set_main_loop_arg([](void* userdata) { static_cast<FrontendSDL*>(userdata)->runSingleFrame(); }, this, 0, false);\n"
+        "\t// Schedule the next guest frame independently of compositor deadlines.\n"
+        "\tconst int fps = EM_ASM_INT({ return new URLSearchParams(location.search).get('pace') === 'raf' ? 0 : 60; });\n"
+        "\temscripten_set_main_loop_arg([](void* userdata) {\n"
+        "\t\tif (EM_ASM_INT({ return document.hidden ? 1 : 0; })) return;\n"
+        "\t\tstatic_cast<FrontendSDL*>(userdata)->runSingleFrame();\n"
+        "\t}, this, fps, false);\n"
         "#else\n"
         "\twhile (programRunning) {\n"
         "\t\trunSingleFrame();\n"

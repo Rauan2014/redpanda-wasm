@@ -187,16 +187,14 @@ export class Panda3DSEmulator {
         this.unlockAudio();
       }
       this.#startMirrorHook();
-      this.#module._emscripten_resume_main_loop?.();
-      this.#module.resumeMainLoop?.();
+      (this.#module?.resumeMainLoop ?? this.#module?._emscripten_resume_main_loop)?.();
       this.#onStatus?.(t('emu.resuming', { name: safeFileName }));
       return { ok: true };
     }
 
     // Switch ROM inside the active WebAssembly instance without leaking SharedArrayBuffer memory
     if (this.#module?.FS && this.#module?.callMain) {
-      this.#module._emscripten_pause_main_loop?.();
-      this.#module.pauseMainLoop?.();
+      (this.#module?.pauseMainLoop ?? this.#module?._emscripten_pause_main_loop)?.();
       this.#stopMirrorHook();
       await this.syncSavesToIndexedDb();
       this.#bootRomInModule(this.#module, romPath, romBytes);
@@ -569,8 +567,7 @@ export class Panda3DSEmulator {
         }
       }
     }
-    this.#module?._emscripten_pause_main_loop?.();
-    this.#module?.pauseMainLoop?.();
+    (this.#module?.pauseMainLoop ?? this.#module?._emscripten_pause_main_loop)?.();
     this.#stopMirrorHook();
     void this.syncSavesToIndexedDb();
   }

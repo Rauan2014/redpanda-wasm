@@ -47,3 +47,10 @@ avoids waiting for the top-screen GPU work to finish. PICA-rendered lower
 screens use the original WebGL mirror. After a guest cache flush, sampled
 textures are rechecked against their uploaded contents before decoding
 and uploading them again.
+
+The WebAssembly main loop targets 60 guest frames per second with an
+Emscripten timer so slow frames can start without waiting for the next
+browser refresh. Hidden documents skip guest execution. Use `?pace=raf`
+to compare with the original requestAnimationFrame scheduling. WebGL
+submits queued work at display transfer and scanout without blocking on
+GPU completion.
