@@ -114,7 +114,9 @@ video {
   display: flex;
   flex-direction: column;
   align-items: center;
-  filter: drop-shadow(0 24px 48px rgba(0, 0, 0, 0.58));
+  /* Shadow the shell once, not the combined pixels of both live canvases. */
+  border-radius: 20px;
+  box-shadow: 0 24px 96px rgba(0, 0, 0, 0.58);
 }
 
 .n3ds-top-lid {
@@ -1734,7 +1736,7 @@ video {
   height: 100%;
   justify-content: center;
   gap: 6px;
-  filter: none;
+  box-shadow: none;
 }
 
 .n3ds-console.is-fullscreen .n3ds-top-lid,
